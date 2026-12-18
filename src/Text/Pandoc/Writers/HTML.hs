@@ -563,6 +563,16 @@ tableOfContents opts sects = do
     bl@(BulletList (_:_)) -> Just <$> blockToHtml opts' bl
     _                     -> return Nothing
 
+-- | Convert a bullet list to HTML, adding the given attributes to the
+-- @ul@ element.  Task lists get the @task-list@ class.
+bulletListToHtml :: PandocMonad m
+                 => WriterOptions -> Attr -> [[Block]]
+                 -> StateT WriterState m Html
+bulletListToHtml opts (ident, classes, kvs) lst = do
+  contents <- mapM (listItemToHtml opts) lst
+  let classes' = ["task-list" | isJust (mapM toTaskListItem lst)] ++ classes
+  unordList opts contents >>= addAttrs opts (ident, classes', kvs)
+
 -- | Convert list of Note blocks to a footnote <div>.
 -- Assumes notes are sorted.
 footnoteSection ::
@@ -935,8 +945,12 @@ blockToHtmlInner opts (Div (ident, "section":dclasses, dkvs)
 blockToHtmlInner opts (Div (ident, classes, kvs) [b])
   | Just "1" <- lookup "wrapper" kvs
     -- unwrap "wrapper" div, putting attr on child
-  = blockToHtmlInner opts b >>=
-      addAttrs opts (ident, classes, [(k,v) | (k,v) <- kvs, k /= "wrapper"])
+  = let attr = (ident, classes, [(k,v) | (k,v) <- kvs, k /= "wrapper"])
+    in case b of
+         -- merge with the task-list class instead of adding a second
+         -- class attribute (#12249)
+         BulletList lst -> bulletListToHtml opts attr lst
+         _ -> blockToHtmlInner opts b >>= addAttrs opts attr
 blockToHtmlInner opts (Div attr@(ident, classes, kvs') bs) = do
   html5 <- gets stHtml5
   slideVariant <- gets stSlideVariant
@@ -1111,10 +1125,7 @@ blockToHtmlInner opts (Header level (ident,classes,kvs) lst) = do
               5 -> H.h5 contents'
               6 -> H.h6 contents'
               _ -> H.p  contents'
-blockToHtmlInner opts (BulletList lst) = do
-  contents <- mapM (listItemToHtml opts) lst
-  (if isJust (mapM toTaskListItem lst) then (! A.class_ "task-list") else id) <$>
-    unordList opts contents
+blockToHtmlInner opts (BulletList lst) = bulletListToHtml opts nullAttr lst
 blockToHtmlInner opts (OrderedList (startnum, numstyle, _) lst) = do
   contents <- mapM (listItemToHtml opts) lst
   html5 <- gets stHtml5
